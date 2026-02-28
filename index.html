@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASCII CAM</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Courier+Prime&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <style>
+    /* ============================================================
+       RESET & DESIGN TOKENS
+    ============================================================ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      /* Surface */
+      --bg:          #080808;
+      --surface:     #0e0e0e;
+      --surface-2:   #161616;
+
+      /* Borders */
+      --b0:          rgba(255,255,255,.045);
+      --b1:          rgba(255,255,255,.09);
+      --b2:          rgba(255,255,255,.16);
+
+      /* Text */
+      --ascii:       #dedad0;          /* warm phosphor white    */
+      --ascii-glow:  rgba(222,218,208,.26);
+      --txt:         #88847e;          /* panel body text        */
+      --txt-dim:     #3c3a36;          /* labels / separators    */
+
+      /* Accent */
+      --green:       #9dff50;          /* phosphor green         */
+      --green-bg:    rgba(157,255,80,.10);
+      --red:         #f05550;
+
+      /* Typography */
+      --ui:  'Share Tech Mono', 'Courier New', monospace;
+      --art: 'Courier Prime',   'Courier New', monospace;
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: var(--ui);
+      color: var(--ascii);
+    }
+
+    /* ============================================================
+       OUTPUT CANVAS  —  fills the viewport, z-index 0
+       Holds the live ASCII art render.
+    ============================================================ */
+    #out {
+      position: fixed; inset: 0;
+      display: block; width: 100%; height: 100%;
+      opacity: 0;
+      transition: opacity 1.1s ease;
+    }
+    #out.on { opacity: 1; }
+
+    /* ============================================================
+       CRT OVERLAY  —  scanlines + corner vignette
+       Pure CSS, no JavaScript needed.
+    ============================================================ */
+    #crt {
+      position: fixed; inset: 0;
+      pointer-events: none; z-index: 5;
+      transition: opacity .3s;
+      background:
+        /* horizontal scanlines */
+        repeating-linear-gradient(
+          0deg,
+          transparent, transparent 3px,
+          rgba(0,0,0,.062) 3px, rgba(0,0,0,.062) 4px
+        ),
+        /* corner vignette */
+        radial-gradient(
+          ellipse 95% 88% at 50% 50%,
+          transparent 30%, rgba(0,0,0,.65) 100%
+        );
+    }
+
+    /* ============================================================
+       FPS COUNTER  —  top-right, shown only when toggled
+    ============================================================ */
+    #fps {
+      position: fixed; top: 14px; right: 18px; z-index: 20;
+      font-size: 9px; letter-spacing: .2em;
+      color: var(--green);
+      opacity: 0; transition: opacity .3s;
+      pointer-events: none;
+    }
+
+    /* ============================================================
+       CONTROL PANEL  —  fixed bottom bar
+    ============================================================ */
+    #panel {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      z-index: 30;
+      display: flex; align-items: stretch;
+      height: 70px;
+      background: rgba(5,5,5,.96);
+      border-top: 1px solid var(--b1);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      transition: transform .34s cubic-bezier(.16,1,.3,1);
+      overflow-x: auto; overflow-y: hidden;
+      scrollbar-width: none;
+    }
+    #panel::-webkit-scrollbar { display: none; }
+    #panel.hide { transform: translateY(100%); }
+
+    /* Brand mark (left anchor) */
+    .p-brand {
+      display: flex; align-items: center;
+      padding: 0 20px;
+      font-size: 11px; letter-spacing: .28em;
+      color: var(--ascii); opacity: .55;
+      border-right: 1px solid var(--b0);
+      white-space: nowrap; flex-shrink: 0;
+    }
+
+    /* Thin vertical divider between groups */
+    .p-div {
+      width: 1px; background: var(--b0);
+      margin: 14px 2px; flex-shrink: 0;
+    }
+
+    /* Group: label stacked above controls */
+    .p-grp {
+      display: flex; flex-direction: column;
+      justify-content: center; gap: 5px;
+      padding: 10px 16px;
+      min-width: max-content; flex-shrink: 0;
+    }
+
+    .p-lbl {
+      font-size: 8px; letter-spacing: .22em;
+      color: var(--txt-dim); text-transform: uppercase;
+    }
+
+    .p-row {
+      display: flex; align-items: center; gap: 4px;
+    }
+
+    /* ————— Buttons ————— */
+    .btn {
+      font-family: var(--ui); font-size: 10px; letter-spacing: .1em;
+      padding: 4px 10px; height: 24px;
+      background: transparent; border: 1px solid var(--b1);
+      color: var(--txt); cursor: pointer;
+      transition: background .12s, border-color .12s, color .12s;
+      white-space: nowrap; user-select: none;
+    }
+    .btn:hover {
+      background: var(--surface-2); border-color: var(--b2);
+      color: var(--ascii);
+    }
+    .btn.on {
+      background: var(--green-bg); border-color: var(--green);
+      color: var(--green);
+    }
+    /* Capture button: accent on hover only */
+    .btn.cap:hover {
+      background: var(--green-bg); border-color: var(--green);
+      color: var(--green);
+    }
+    /* Active flash for capture feedback */
+    .btn.flash {
+      background: var(--green-bg) !important;
+      border-color: var(--green) !important;
+      color: var(--green) !important;
+    }
+
+    /* ————— Text inputs ————— */
+    .t-in {
+      font-family: var(--ui); font-size: 11px;
+      background: var(--surface); border: 1px solid var(--b1);
+      color: var(--ascii); outline: none;
+      padding: 4px 8px; height: 24px;
+      transition: border-color .15s;
+    }
+    .t-in:focus { border-color: var(--b2); }
+    .t-ramp { width: 130px; letter-spacing: .04em; }
+
+    /* ————— Single-char dropdown ————— */
+    .char-sel {
+      font-family: var(--ui); font-size: 11px;
+      background: var(--surface); border: 1px solid var(--b1);
+      color: var(--ascii); outline: none;
+      height: 24px; padding: 0 22px 0 8px;
+      cursor: pointer;
+      -webkit-appearance: none; appearance: none;
+      /* custom caret arrow */
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%2388847e'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 7px center;
+      transition: border-color .15s;
+    }
+    .char-sel:focus { border-color: var(--b2); }
+
+    /* ————— Range slider ————— */
+    .s-wrap { display: flex; align-items: center; gap: 8px; }
+    .s-val  { font-size: 10px; color: var(--txt); min-width: 24px; text-align: right; }
+
+    input[type=range] {
+      -webkit-appearance: none; appearance: none;
+      width: 90px; height: 2px;
+      background: var(--b1); outline: none; cursor: pointer;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 10px; height: 10px;
+      background: var(--green); border-radius: 50%; cursor: pointer;
+    }
+    input[type=range]::-moz-range-thumb {
+      width: 10px; height: 10px;
+      background: var(--green); border-radius: 50%;
+      border: none; cursor: pointer;
+    }
+
+    /* ————— Conditional config groups ————— */
+    #g-single { display: none; }  /* #g-custom visible by default (custom mode) */
+
+    /* ============================================================
+       PANEL TOGGLE BUTTON  —  sits just above the panel
+       Uses CSS sibling selector to move when panel is hidden.
+    ============================================================ */
+    #ptog {
+      position: fixed; right: 18px; z-index: 40;
+      bottom: 70px; /* aligned to top of panel */
+      font-family: var(--ui); font-size: 8px; letter-spacing: .16em;
+      padding: 5px 10px;
+      background: #ffffff; border: 1px solid #d0d0d0;
+      color: #1a1a1a; cursor: pointer;
+      transition: bottom .34s cubic-bezier(.16,1,.3,1), background .15s;
+      user-select: none;
+    }
+    #ptog:hover { background: #f0f0f0; border-color: #bbb; color: #000; }
+    /* Move down when panel is hidden */
+    #panel.hide ~ #ptog { bottom: 10px; }
+
+    /* Keyboard shortcut hint badge */
+    #ptog::after {
+      content: ' [H]';
+      color: var(--txt-dim); opacity: .5;
+      font-size: 7px;
+    }
+
+    /* ============================================================
+       PERMISSION SCREEN
+    ============================================================ */
+    #perm {
+      position: fixed; inset: 0; z-index: 100;
+      background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      transition: opacity .6s ease;
+    }
+    #perm.fade { opacity: 0; pointer-events: none; }
+    #perm.gone { display: none; }
+
+    /* Animated ASCII noise behind the permission content */
+    #noise {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      opacity: .065; pointer-events: none;
+    }
+
+    .perm-box {
+      position: relative; z-index: 1;
+      display: flex; flex-direction: column;
+      align-items: center; text-align: center;
+      gap: 24px;
+    }
+
+    .perm-title {
+      font-family: var(--art);
+      font-size: clamp(56px, 9vw, 108px);
+      line-height: .88; letter-spacing: -.018em;
+      color: var(--ascii);
+      animation: glow-pulse 5s ease-in-out infinite;
+    }
+
+    @keyframes glow-pulse {
+      0%,100% { text-shadow: 0 0 25px rgba(222,218,208,.08); }
+      50%      { text-shadow: 0 0 80px rgba(222,218,208,.2), 0 0 160px rgba(222,218,208,.06); }
+    }
+
+    .perm-sub {
+      font-size: 9px; letter-spacing: .28em;
+      color: var(--txt-dim); text-transform: uppercase;
+    }
+
+    .perm-note {
+      font-size: 9.5px; letter-spacing: .1em;
+      color: var(--txt-dim); line-height: 2.1;
+    }
+
+    .perm-btn {
+      font-family: var(--ui); font-size: 10px; letter-spacing: .24em;
+      display: flex; align-items: center; gap: 16px;
+      padding: 14px 32px;
+      background: transparent; border: 1px solid var(--b2);
+      color: var(--ascii); cursor: pointer;
+      position: relative; overflow: hidden;
+      transition: border-color .2s, color .2s;
+    }
+    /* Sliding fill on hover */
+    .perm-btn::before {
+      content: ''; position: absolute; inset: 0;
+      background: var(--green-bg);
+      transform: scaleX(0); transform-origin: left;
+      transition: transform .32s cubic-bezier(.16,1,.3,1);
+    }
+    .perm-btn:hover::before { transform: scaleX(1); }
+    .perm-btn:hover { border-color: var(--green); color: var(--green); }
+    .perm-btn span { position: relative; }
+    .perm-arr {
+      opacity: .45; position: relative;
+      transition: transform .2s, opacity .2s;
+    }
+    .perm-btn:hover .perm-arr { transform: translateX(6px); opacity: 1; }
+
+    /* ============================================================
+       ERROR SCREEN
+    ============================================================ */
+    #err {
+      position: fixed; inset: 0; z-index: 100;
+      background: var(--bg);
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 14px; text-align: center; padding: 40px;
+    }
+    #err.on { display: flex; }
+    .err-code { font-size: 56px; color: var(--red); opacity: .35; }
+    .err-head  { font-size: 10px; letter-spacing: .24em; color: var(--txt); }
+    #err-msg   {
+      font-size: 9.5px; letter-spacing: .09em;
+      color: var(--txt-dim); max-width: 400px; line-height: 2;
+    }
+    .err-btn {
+      margin-top: 8px; font-family: var(--ui);
+      font-size: 9px; letter-spacing: .2em;
+      padding: 9px 22px;
+      background: transparent; border: 1px solid var(--b1);
+      color: var(--txt); cursor: pointer; transition: all .15s;
+    }
+    .err-btn:hover {
+      border-color: var(--green); color: var(--green);
+      background: var(--green-bg);
+    }
+
+    /* ============================================================
+       RESPONSIVE  —  compact panel on small screens
+    ============================================================ */
+    @media (max-width: 620px) {
+      .p-brand { display: none; }
+      .p-grp   { padding: 8px 10px; }
+      #ptog    { display: none; }
+      #panel   { height: auto; min-height: 58px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ============================================================
+       PERMISSION SCREEN
+       Shown before the user grants camera access.
+  ============================================================ -->
+  <div id="perm">
+    <!-- Animated ASCII noise background (drawn by JS) -->
+    <canvas id="noise"></canvas>
+
+    <div class="perm-box">
+      <div class="perm-title">ASCII<br>CAM</div>
+      <div class="perm-sub">realtime ASCII image synthesis</div>
+      <div class="perm-note">
+        Camera access required &nbsp;·&nbsp; Nothing is recorded or transmitted<br>
+        All processing happens locally in your browser
+      </div>
+      <button class="perm-btn" id="btn-start">
+        <span>ENABLE CAMERA</span>
+        <span class="perm-arr">→</span>
+      </button>
+      <div class="perm-sub" style="margin-top:-10px; opacity:.5">
+        v1.0 &nbsp;·&nbsp; VANILLA JS &nbsp;·&nbsp; WebRTC
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       ERROR SCREEN
+       Shown if camera access is denied or unavailable.
+  ============================================================ -->
+  <div id="err">
+    <div class="err-code">ERR</div>
+    <div class="err-head">CAMERA UNAVAILABLE</div>
+    <div id="err-msg">Unable to access your camera.</div>
+    <button class="err-btn" id="btn-retry">RETRY →</button>
+  </div>
+
+  <!-- ============================================================
+       ASCII OUTPUT CANVAS  (full viewport)
+       All ASCII art is rendered directly to this canvas.
+  ============================================================ -->
+  <canvas id="out"></canvas>
+
+  <!-- ============================================================
+       CRT OVERLAY  (scanlines + vignette)
+       Pure CSS positioned above the canvas output.
+  ============================================================ -->
+  <div id="crt"></div>
+
+  <!-- ============================================================
+       FPS COUNTER  (top-right, toggle with F key)
+  ============================================================ -->
+  <div id="fps">-- FPS</div>
+
+  <!-- ============================================================
+       CONTROL PANEL
+       Horizontal groups, each with a tiny label + controls.
+       Keyboard shortcuts: H I C M S F
+  ============================================================ -->
+  <div id="panel">
+
+    <!-- Brand -->
+    <div class="p-brand">ASCII&thinsp;CAM</div>
+
+    <!-- GROUP: Rendering mode selection -->
+    <div class="p-grp">
+      <span class="p-lbl">Mode</span>
+      <div class="p-row">
+        <button class="btn"    data-mode="density">DENSITY</button>
+        <button class="btn"    data-mode="single">SINGLE</button>
+        <button class="btn on" data-mode="custom">CUSTOM</button>
+      </div>
+    </div>
+
+    <!-- GROUP: Single character config (visible in SINGLE mode) -->
+    <div class="p-grp" id="g-single">
+      <span class="p-lbl">Character</span>
+      <select id="inp-char" class="char-sel">
+        <optgroup label="— symbols">
+          <option value="@">@ at-sign</option>
+          <option value="#"># hash</option>
+          <option value="%">% percent</option>
+          <option value="$">$ dollar</option>
+          <option value="&amp;">&amp; ampersand</option>
+          <option value="*">* asterisk</option>
+          <option value="+">+ plus</option>
+          <option value="=">=  equals</option>
+          <option value="~">~ tilde</option>
+          <option value="|">| pipe</option>
+          <option value="/">/  slash</option>
+          <option value="\">\  backslash</option>
+          <option value="^">^ caret</option>
+          <option value="!">! exclaim</option>
+          <option value="?">? question</option>
+          <option value=".">. dot</option>
+          <option value=":">: colon</option>
+          <option value=";">; semicolon</option>
+          <option value="-">- dash</option>
+        </optgroup>
+        <optgroup label="— block">
+          <option value="█">█ full</option>
+          <option value="▓">▓ dark</option>
+          <option value="▒">▒ medium</option>
+          <option value="░">░ light</option>
+          <option value="■">■ square</option>
+          <option value="□">□ sq-outline</option>
+          <option value="▪">▪ sm-square</option>
+          <option value="▫">▫ sm-sq-out</option>
+        </optgroup>
+        <optgroup label="— geometric">
+          <option value="◆">◆ diamond</option>
+          <option value="◇">◇ dia-out</option>
+          <option value="●">● circle</option>
+          <option value="○">○ circ-out</option>
+          <option value="▲">▲ triangle</option>
+          <option value="△">△ tri-out</option>
+          <option value="★">★ star</option>
+          <option value="☆">☆ star-out</option>
+          <option value="♦">♦ diamond-suit</option>
+          <option value="♣">♣ club</option>
+        </optgroup>
+        <optgroup label="— letters">
+          <option value="X">X</option>
+          <option value="O">O</option>
+          <option value="A">A</option>
+          <option value="W">W</option>
+          <option value="M">M</option>
+          <option value="Z">Z</option>
+          <option value="x">x</option>
+          <option value="o">o</option>
+          <option value="w">w</option>
+          <option value="v">v</option>
+          <option value="i">i</option>
+        </optgroup>
+      </select>
+    </div>
+
+    <!-- GROUP: Custom ramp config (visible in CUSTOM mode) -->
+    <div class="p-grp" id="g-custom">
+      <span class="p-lbl">Ramp &nbsp;<span style="opacity:.45">dark→bright</span></span>
+      <input class="t-in t-ramp" id="inp-ramp" type="text" value=" .:-=+*#%@" spellcheck="false">
+    </div>
+
+    <div class="p-div"></div>
+
+    <!-- GROUP: FX toggles -->
+    <div class="p-grp">
+      <span class="p-lbl">FX &nbsp;<span style="opacity:.35">[I C M]</span></span>
+      <div class="p-row">
+        <button class="btn"    id="t-inv" title="Invert brightness mapping [I]">INVERT</button>
+        <button class="btn"    id="t-col" title="Color each character by pixel color [C]">COLOR</button>
+        <button class="btn on" id="t-mir" title="Mirror video horizontally [M]">MIRROR</button>
+      </div>
+    </div>
+
+    <div class="p-div"></div>
+
+    <!-- GROUP: Resolution slider -->
+    <div class="p-grp">
+      <span class="p-lbl">Resolution</span>
+      <div class="s-wrap">
+        <input type="range" id="sl-res" min="30" max="220" value="180" step="1">
+        <span class="s-val" id="vl-res">180</span>
+      </div>
+    </div>
+
+    <div class="p-div"></div>
+
+    <!-- GROUP: Utilities -->
+    <div class="p-grp">
+      <span class="p-lbl">Utils &nbsp;<span style="opacity:.35">[S]</span></span>
+      <div class="p-row">
+        <button class="btn cap" id="btn-snap" title="Save current frame as PNG [S]">CAPTURE ⊡</button>
+      </div>
+    </div>
+
+  </div><!-- #panel -->
+
+  <!-- Panel show/hide toggle (outside #panel to use CSS ~ sibling selector) -->
+  <button id="ptog">▼ HIDE</button>
+
+  <!-- ============================================================
+       HIDDEN ELEMENTS  —  not visible, used as data sources
+  ============================================================ -->
+
+  <!-- Live webcam stream (autoplay, muted, no controls) -->
+  <video id="vid" autoplay muted playsinline style="display:none"></video>
+
+  <!-- Sample canvas: downscaled to cols×rows for pixel reading.
+       willReadFrequently: true tells the browser we'll call
+       getImageData() every frame, so it should keep pixel
+       data in CPU-accessible memory (not GPU VRAM). -->
+  <canvas id="samp" style="display:none"></canvas>
+
+
+  <script>
+  /* ==============================================================
+     ASCII CAM  ·  Core Rendering Engine
+
+     ── DATA FLOW ──────────────────────────────────────────────
+       getUserMedia()
+         → <video>  (live stream from webcam)
+         → sampleCanvas  (downscaled to cols × rows pixels)
+         → getImageData()  (flat RGBA array, one entry per char)
+         → luminance formula → character from ramp
+         → fillText() → outputCanvas
+         → requestAnimationFrame → repeat
+
+     ── BRIGHTNESS / LUMINANCE ──────────────────────────────────
+       We use the ITU-R BT.709 perceptual luminance formula:
+         Y = 0.2126·R + 0.7152·G + 0.0722·B
+
+       This matches human visual sensitivity:
+         · Green contributes the most  (~71%)
+         · Red contributes second       (~21%)
+         · Blue contributes the least    (~7%)
+       A simple average (R+G+B)/3 ignores this and looks flat.
+
+     ── CHARACTER MAPPING ───────────────────────────────────────
+       The active ramp is a string ordered sparse → dense.
+       Luminance 0–255 maps linearly to index 0–(ramp.length-1).
+       The first character represents the darkest areas (often ' ')
+       and the last represents the brightest (e.g. '@').
+
+       With INVERT on, luminance is flipped before mapping:
+         b = 255 - luma
+       This reverses the image to a "negative" style.
+
+     ── RESOLUTION SCALING ──────────────────────────────────────
+       The slider controls `cols` (number of ASCII columns).
+       Character cell dimensions are derived from cols:
+
+         cellW = outputCanvas.width / cols
+         cellH = cellW / charAspect   ← compensates for tall chars
+         rows  = ceil(outputCanvas.height / cellH)
+
+       charAspect ≈ 0.60 for Courier Prime (width/height ratio).
+       This ensures characters appear visually square in density —
+       without it, each "cell" would be taller and the image would
+       look horizontally stretched.
+
+       The sample canvas is then sized to exactly cols × rows.
+       drawImage(video, 0, 0, cols, rows) downscales the full video
+       frame to this tiny canvas. getImageData() reads each pixel,
+       and each pixel corresponds to exactly one character cell.
+
+     ── ANIMATION LOOP ──────────────────────────────────────────
+       requestAnimationFrame(loop) schedules the next render
+       callback right before the browser's next repaint. The
+       browser targets the display refresh rate (usually 60fps).
+       This is more efficient than setInterval — it pauses
+       automatically when the tab is not visible.
+  ============================================================== */
+
+  /* ──────────────────────────────────────────────────────────────
+     DOM REFERENCES
+  ────────────────────────────────────────────────────────────── */
+  const $vid   = document.getElementById('vid');
+  const $samp  = document.getElementById('samp');
+  const $out   = document.getElementById('out');
+  const $noise = document.getElementById('noise');
+  const $perm  = document.getElementById('perm');
+  const $err   = document.getElementById('err');
+  const $fps   = document.getElementById('fps');
+  const $panel = document.getElementById('panel');
+  const $ptog  = document.getElementById('ptog');
+  const $crt   = document.getElementById('crt');
+
+  /* Context for the sample canvas:
+     willReadFrequently: true = keep pixels in CPU memory */
+  const sampCtx  = $samp.getContext('2d', { willReadFrequently: true });
+  const outCtx   = $out.getContext('2d');
+  const noiseCtx = $noise.getContext('2d');
+
+  /* ──────────────────────────────────────────────────────────────
+     ASCII CHARACTER RAMPS
+     Each string goes from sparse/dark → dense/bright.
+     The first character is rendered for the darkest pixels,
+     the last character for the brightest.
+  ────────────────────────────────────────────────────────────── */
+  const RAMP_DENSITY = ' .,:;i!lI+*?%S#@';  // 16-level photographic ramp
+  const RAMP_TECH    = ' ·-~+=<>{}[]/\\#@'; // geometric / technical style
+
+  /* ──────────────────────────────────────────────────────────────
+     APPLICATION STATE
+     All mutable settings live here for easy inspection/debugging.
+  ────────────────────────────────────────────────────────────── */
+  const S = {
+    mode:       'custom',    // 'density' | 'single' | 'custom'
+    singleChar: '@',         // the one char used in single mode
+    customRamp: ' .:-=+*#%@', // user-defined ramp in custom mode
+    invert:     false,       // invert brightness (negative effect)
+    colorMode:  false,       // tint each char with pixel's actual color
+    mirror:     true,        // flip video horizontally (selfie view)
+    crt:        true,        // show CRT scanline overlay
+    showFps:    false,       // show FPS counter
+    resolution: 180,         // number of ASCII columns
+    running:    false,       // is the animation loop active?
+  };
+
+  /* ──────────────────────────────────────────────────────────────
+     GRID STATE
+     Recomputed any time resolution changes or window resizes.
+  ────────────────────────────────────────────────────────────── */
+  let cols       = 0;     // number of ASCII columns
+  let rows       = 0;     // number of ASCII rows
+  let cellW      = 0;     // pixel width of one character cell
+  let cellH      = 0;     // pixel height of one character cell
+  let charAspect = 0.60;  // measured charWidth / fontSize ratio
+
+  /* ──────────────────────────────────────────────────────────────
+     FPS TRACKING
+  ────────────────────────────────────────────────────────────── */
+  let fpsT0     = 0;
+  let fpsFrames = 0;
+
+  /* ──────────────────────────────────────────────────────────────
+     NOISE LOOP FLAG
+     Allows restarting the noise animation if the user retries.
+  ────────────────────────────────────────────────────────────── */
+  let noiseActive = false;
+
+
+  /* ============================================================
+     FONT METRIC MEASUREMENT
+
+     We measure the actual rendered width of a monospace character
+     at a known font size. charAspect = measuredWidth / fontSize.
+
+     This is later used in updateGrid() to compute cellH from cellW,
+     so that character cells appear visually square in density.
+     Without this correction, the ASCII image appears vertically
+     stretched because monospace characters are taller than wide.
+
+     We re-call this just before starting the camera, by which
+     time the Google Font is reliably loaded in the browser.
+  ============================================================ */
+  function measureFont() {
+    const tmp = document.createElement('canvas').getContext('2d');
+    tmp.font   = '32px "Courier Prime", "Courier New", monospace';
+    charAspect = tmp.measureText('M').width / 32;
+    // Courier Prime ≈ 0.60; Courier New ≈ 0.60
+  }
+
+
+  /* ============================================================
+     GRID CALCULATION
+
+     Resolution slider → cols (# of ASCII columns)
+     cols  → cellW (canvas pixels per char, horizontal)
+     cellW → cellH via charAspect (preserves visual square density)
+     cellH → rows (# of ASCII rows needed to fill canvas height)
+
+     Sample canvas is set to exactly cols × rows pixels so that
+     one canvas pixel = one ASCII character cell.
+  ============================================================ */
+  function updateGrid() {
+    cols  = S.resolution;
+    cellW = $out.width / cols;
+    cellH = cellW / charAspect;
+    rows  = Math.ceil($out.height / cellH);
+
+    $samp.width  = cols;
+    $samp.height = rows;
+  }
+
+
+  /* ============================================================
+     WEBCAM INITIALIZATION
+
+     getUserMedia() requests access to the front-facing camera.
+     On success, the stream is attached to the hidden <video>
+     element and the render loop begins once metadata is ready.
+     On failure, a descriptive error screen is shown.
+  ============================================================ */
+  async function startCamera() {
+    // Guard: some browsers only support getUserMedia over HTTPS
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showError('Camera access requires a secure (HTTPS) connection or a modern browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',         // prefer front-facing camera
+          width:  { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+
+      $vid.srcObject = stream;
+
+      $vid.addEventListener('loadedmetadata', () => {
+        $vid.play();
+
+        // Re-measure font metrics now that web fonts are loaded
+        measureFont();
+        updateGrid();
+
+        // Fade out the permission screen
+        $perm.classList.add('fade');
+        setTimeout(() => $perm.classList.add('gone'), 680);
+
+        // Fade in the canvas, then start the animation loop
+        setTimeout(() => {
+          $out.classList.add('on');
+          S.running = true;
+          fpsT0 = performance.now();
+          requestAnimationFrame(mainLoop);
+        }, 320);
+      });
+
+    } catch (e) {
+      handleCameraError(e);
+    }
+  }
+
+
+  /* ============================================================
+     CAMERA ERROR HANDLER
+
+     Maps common DOMException names to human-readable messages.
+     Hides the permission screen and shows the error screen.
+  ============================================================ */
+  function handleCameraError(e) {
+    const messages = {
+      NotAllowedError:      'Camera permission was denied. Please allow camera access in your browser settings and refresh the page.',
+      PermissionDeniedError:'Camera permission was denied. Please allow camera access in your browser settings and refresh the page.',
+      NotFoundError:        'No camera device was found. Please connect a camera and refresh.',
+      DevicesNotFoundError: 'No camera device was found. Please connect a camera and refresh.',
+      NotReadableError:     'Your camera is currently in use by another application. Please close it and try again.',
+      AbortError:           'Camera access was aborted. Please try again.',
+    };
+    showError(messages[e.name] || `Unexpected error: ${e.message}`);
+  }
+
+  function showError(msg) {
+    $perm.classList.add('gone');
+    document.getElementById('err-msg').textContent = msg;
+    $err.classList.add('on');
+  }
+
+
+  /* ============================================================
+     CHARACTER MAPPING
+
+     Maps a luminance value (0–255) to an ASCII character from
+     the currently active ramp.
+
+     1. If INVERT is on, flip the luminance: b = 255 - luma
+     2. Map b linearly across the ramp's length
+     3. Return the character at that index
+
+     The mapping uses integer division rather than rounding to
+     ensure the darkest character always maps to index 0 and
+     the brightest always maps to the last index.
+  ============================================================ */
+  function getActiveRamp() {
+    if (S.mode === 'single') {
+      // Binary ramp: space (dark/empty) + one character (bright/filled)
+      return ' ' + (S.singleChar || '@');
+    }
+    if (S.mode === 'custom') {
+      const r = S.customRamp;
+      return (r && r.length >= 2) ? r : (' ' + (r || '@'));
+    }
+    return RAMP_DENSITY;
+  }
+
+  function mapToChar(luma) {
+    // Apply invert: dark becomes bright, bright becomes dark
+    const b    = S.invert ? 255 - luma : luma;
+    const ramp = getActiveRamp();
+    // Map 0–255 linearly to 0–(ramp.length-1)
+    const i    = Math.min(ramp.length - 1, Math.floor((b / 256) * ramp.length));
+    return ramp[i];
+  }
+
+
+  /* ============================================================
+     FRAME RENDERING
+
+     Called once per animation frame. Draws the full ASCII grid
+     to the output canvas in five steps:
+
+     1. SAMPLE:  Draw the current video frame to the tiny sample
+                 canvas (one pixel per character cell). Optionally
+                 mirror horizontally for natural selfie orientation.
+
+     2. READ:    getImageData() returns a flat Uint8ClampedArray
+                 in RGBA order: [R0,G0,B0,A0, R1,G1,B1,A1, ...]
+
+     3. CLEAR:   Fill the output canvas with the background color.
+
+     4. STYLE:   Set the font size equal to cellH so characters
+                 tile the canvas perfectly. In monochrome mode,
+                 configure a subtle phosphor glow via shadowBlur.
+                 In color mode, skip shadow for performance.
+
+     5. DRAW:    Iterate every character cell. Compute luminance
+                 with the BT.709 formula. Map to a character.
+                 Skip spaces (transparent areas) for performance.
+                 In color mode, set fillStyle per character.
+  ============================================================ */
+  function renderFrame() {
+    // Guard: skip if video or grid isn't ready yet
+    if (!$vid.videoWidth || cols === 0 || rows === 0) return;
+
+    /* ── 1. SAMPLE ─────────────────────────────────────────── */
+    sampCtx.save();
+    if (S.mirror) {
+      // Flip horizontally: translate to right edge, then scale X by -1
+      sampCtx.translate(cols, 0);
+      sampCtx.scale(-1, 1);
+    }
+    sampCtx.drawImage($vid, 0, 0, cols, rows);
+    sampCtx.restore();
+
+    /* ── 2. READ ────────────────────────────────────────────── */
+    // data is Uint8ClampedArray: [R,G,B,A, R,G,B,A, ...]
+    const { data: px } = sampCtx.getImageData(0, 0, cols, rows);
+
+    /* ── 3. CLEAR ───────────────────────────────────────────── */
+    outCtx.fillStyle = '#080808';
+    outCtx.fillRect(0, 0, $out.width, $out.height);
+
+    /* ── 4. STYLE ───────────────────────────────────────────── */
+    // Font size = cellH so characters perfectly tile the canvas height
+    outCtx.font        = `${cellH}px "Courier Prime", "Courier New", monospace`;
+    outCtx.textBaseline = 'top';
+
+    if (!S.colorMode) {
+      // Monochrome: set color + glow once for all characters (efficient)
+      outCtx.fillStyle   = '#dedad0';
+      outCtx.shadowBlur  = 5;
+      outCtx.shadowColor = 'rgba(222,218,208,.26)';
+    } else {
+      // Color mode: color is set per-character; skip shadow for speed
+      outCtx.shadowBlur = 0;
+    }
+
+    /* ── 5. DRAW ────────────────────────────────────────────── */
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // Each pixel occupies 4 consecutive values in the flat array
+        const i = (r * cols + c) * 4;
+        const R = px[i];      // red   channel (0–255)
+        const G = px[i + 1];  // green channel (0–255)
+        const B = px[i + 2];  // blue  channel (0–255)
+        // px[i+3] = alpha — always 255 for video, so we ignore it
+
+        /* Perceptual luminance — ITU-R BT.709
+           Green contributes the most (~71%) because the human eye
+           has more green-sensitive cones than red or blue. */
+        const luma = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+
+        // Map luminance to a character from the active ramp
+        const ch = mapToChar(luma);
+
+        // Skip spaces — no fillText needed for background areas
+        if (ch === ' ') continue;
+
+        // Character position in canvas pixels
+        const x = c * cellW;
+        const y = r * cellH;
+
+        // In color mode, tint each character with the pixel's RGB color
+        if (S.colorMode) {
+          outCtx.fillStyle = `rgb(${R},${G},${B})`;
+        }
+
+        outCtx.fillText(ch, x, y);
+      }
+    }
+  }
+
+
+  /* ============================================================
+     FPS TRACKING
+
+     Counts frames over 1-second windows. When showFps is on,
+     updates the overlay text once per second.
+  ============================================================ */
+  function trackFps(t) {
+    fpsFrames++;
+    const dt = t - fpsT0;
+    if (dt >= 1000) {
+      const fps = Math.round((fpsFrames / dt) * 1000);
+      fpsFrames = 0;
+      fpsT0     = t;
+      if (S.showFps) $fps.textContent = `${fps} FPS`;
+    }
+  }
+
+
+  /* ============================================================
+     ANIMATION LOOP
+
+     requestAnimationFrame passes the current DOMHighResTimeStamp
+     (milliseconds since page load) to each callback. We use this
+     for FPS tracking. The loop calls itself as long as S.running
+     is true — it will pause automatically when the tab is hidden.
+  ============================================================ */
+  function mainLoop(t) {
+    if (!S.running) return;
+    renderFrame();
+    trackFps(t);
+    requestAnimationFrame(mainLoop);
+  }
+
+
+  /* ============================================================
+     SNAPSHOT / EXPORT
+
+     toDataURL('image/png') encodes the current canvas state
+     as a base64 PNG string. We trigger a download by creating
+     a temporary <a> element with the download attribute set.
+  ============================================================ */
+  function snapshot() {
+    const link    = document.createElement('a');
+    link.href     = $out.toDataURL('image/png');
+    link.download = `ascii-cam-${Date.now()}.png`;
+    link.click();
+  }
+
+
+  /* ============================================================
+     NOISE BACKGROUND (permission screen)
+
+     Fills the permission screen background with slowly-drifting
+     random ASCII characters to hint at what the app will do.
+     A small fraction of cells (~0.3%) update each frame, giving
+     a subtle "living static" effect.
+  ============================================================ */
+  function initNoise() {
+    const CHARS = ' .,:;+*#@';
+    const FS = 11; // font size in px
+
+    let nCols = 0, nRows = 0;
+    let nCW = 0, nCH = 0;
+    let grid = [];
+
+    function resize() {
+      nCW   = Math.ceil(FS * charAspect);       // ~7px
+      nCH   = Math.round(FS * 1.72);            // ~19px
+      nCols = Math.ceil(window.innerWidth  / nCW) + 2;
+      nRows = Math.ceil(window.innerHeight / nCH) + 2;
+      $noise.width  = window.innerWidth;
+      $noise.height = window.innerHeight;
+      // Fill grid with random characters
+      grid = Array.from({ length: nCols * nRows }, () =>
+        CHARS[Math.floor(Math.random() * CHARS.length)]
+      );
+    }
+
+    function draw() {
+      // Stop the loop once the permission screen is fully hidden
+      if ($perm.classList.contains('gone')) {
+        noiseActive = false;
+        return;
+      }
+
+      // Randomly mutate ~0.3% of cells per frame for a subtle drift
+      const mutations = Math.ceil(nCols * nRows * 0.003);
+      for (let k = 0; k < mutations; k++) {
+        const idx   = Math.floor(Math.random() * nCols * nRows);
+        grid[idx]   = CHARS[Math.floor(Math.random() * CHARS.length)];
+      }
+
+      noiseCtx.clearRect(0, 0, $noise.width, $noise.height);
+      noiseCtx.fillStyle    = '#dedad0';
+      noiseCtx.font         = `${FS}px "Courier Prime", monospace`;
+      noiseCtx.textBaseline = 'top';
+
+      for (let r = 0; r < nRows; r++) {
+        for (let c = 0; c < nCols; c++) {
+          noiseCtx.fillText(grid[r * nCols + c], c * nCW, r * nCH);
+        }
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    function start() {
+      if (noiseActive) return;
+      noiseActive = true;
+      resize();
+      draw();
+    }
+
+    window.addEventListener('resize', resize);
+    start();
+
+    // Expose restart for the retry button
+    return start;
+  }
+
+
+  /* ============================================================
+     CONTROLS SETUP
+
+     Wire all UI elements to state mutations.
+     Uses a generic toggle helper for boolean toggles.
+  ============================================================ */
+  function setupControls() {
+
+    /* ── Mode buttons ───────────────────────────────────────── */
+    const modeBtns = document.querySelectorAll('[data-mode]');
+    modeBtns.forEach(btn => btn.addEventListener('click', () => {
+      S.mode = btn.dataset.mode;
+      modeBtns.forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      // Show the relevant configuration group
+      document.getElementById('g-single').style.display =
+        S.mode === 'single' ? '' : 'none';
+      document.getElementById('g-custom').style.display =
+        S.mode === 'custom' ? '' : 'none';
+    }));
+
+    /* ── Single character select ────────────────────────────── */
+    document.getElementById('inp-char').addEventListener('change', e => {
+      S.singleChar = e.target.value;
+    });
+
+    /* ── Custom ramp input ──────────────────────────────────── */
+    document.getElementById('inp-ramp').addEventListener('input', e => {
+      S.customRamp = e.target.value || ' @';
+    });
+
+    /* ── Generic boolean toggle helper ─────────────────────── */
+    // id:     button element id
+    // key:    key in state object S
+    // onSideEffect: optional callback(newValue)
+    function tog(id, key, onSideEffect) {
+      document.getElementById(id).addEventListener('click', function() {
+        S[key] = !S[key];
+        this.classList.toggle('on', S[key]);
+        if (onSideEffect) onSideEffect(S[key]);
+      });
+    }
+
+    tog('t-inv', 'invert');
+    tog('t-col', 'colorMode');
+    tog('t-mir', 'mirror');
+
+    /* ── Resolution slider ──────────────────────────────────── */
+    const slRes = document.getElementById('sl-res');
+    const vlRes = document.getElementById('vl-res');
+    slRes.addEventListener('input', e => {
+      S.resolution     = +e.target.value;
+      vlRes.textContent = S.resolution;
+      if (S.running) updateGrid();
+    });
+
+    /* ── Snapshot button ────────────────────────────────────── */
+    const snapBtn = document.getElementById('btn-snap');
+    snapBtn.addEventListener('click', () => {
+      if (!S.running) return;
+      snapshot();
+      // Brief visual flash for feedback
+      snapBtn.classList.add('flash');
+      setTimeout(() => snapBtn.classList.remove('flash'), 220);
+    });
+
+    /* ── Camera start ───────────────────────────────────────── */
+    document.getElementById('btn-start').addEventListener('click', startCamera);
+
+    /* ── Error retry ────────────────────────────────────────── */
+    const noiseRestart = initNoise();  // returns the start() function
+    document.getElementById('btn-retry').addEventListener('click', () => {
+      $err.classList.remove('on');
+      $perm.classList.remove('fade', 'gone');
+      noiseRestart();  // restart noise animation on permission screen
+    });
+
+    /* ── Panel hide / show ──────────────────────────────────── */
+    let panelOn = true;
+    $ptog.addEventListener('click', () => {
+      panelOn = !panelOn;
+      $panel.classList.toggle('hide', !panelOn);
+      $ptog.textContent = panelOn ? '▼ HIDE' : '▲ SHOW';
+    });
+
+    /* ── Window resize ──────────────────────────────────────── */
+    window.addEventListener('resize', () => {
+      $out.width  = window.innerWidth;
+      $out.height = window.innerHeight;
+      if (S.running) updateGrid();
+    });
+
+    /* ── Keyboard shortcuts ─────────────────────────────────── */
+    // Don't intercept keystrokes when the user is typing in an input
+    document.addEventListener('keydown', e => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+      const map = {
+        'h': () => $ptog.click(),
+        'i': () => document.getElementById('t-inv').click(),
+        'c': () => document.getElementById('t-col').click(),
+        'm': () => document.getElementById('t-mir').click(),
+        's': () => { if (S.running) snapBtn.click(); },
+      };
+
+      const handler = map[e.key.toLowerCase()];
+      if (handler) handler();
+    });
+  }
+
+
+  /* ============================================================
+     INITIALIZATION
+  ============================================================ */
+  function init() {
+    // Size the output canvas to fill the viewport
+    $out.width  = window.innerWidth;
+    $out.height = window.innerHeight;
+
+    // Initial font metric measurement (may use fallback font;
+    // will be re-measured precisely when camera starts)
+    measureFont();
+
+    // Wire up all controls and start the noise animation
+    setupControls();
+  }
+
+  init();
+  </script>
+</body>
+</html>
