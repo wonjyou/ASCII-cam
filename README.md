@@ -1,5 +1,9 @@
 # ASCII CAM
 
+**Try it live: [wonjyou.github.io/ASCII-cam](https://wonjyou.github.io/ASCII-cam/)**
+
+[![ASCII CAM in COLOR mode, rendering a pond of koi as colored characters](docs/screenshot.png)](https://wonjyou.github.io/ASCII-cam/)
+
 A real-time ASCII art webcam experiment built with vanilla JavaScript. Converts your live camera feed into a continuously updating character grid — no frameworks, no build step, one file.
 
 ---
@@ -8,7 +12,7 @@ A real-time ASCII art webcam experiment built with vanilla JavaScript. Converts 
 
 Open `index.html` in any modern browser over a secure context (HTTPS or `localhost`). Click **ENABLE CAMERA**, grant permission, and the feed begins immediately.
 
-No installation or server required for local use. For sharing, host the file anywhere that serves HTTPS.
+No installation or server required for local use. For sharing, host the file anywhere that serves HTTPS. This repo is published with GitHub Pages at https://wonjyou.github.io/ASCII-cam/.
 
 ---
 
